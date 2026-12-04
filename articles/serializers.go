@@ -53,6 +53,8 @@ type ArticleResponse struct {
 	Body           string                `json:"body"`
 	CreatedAt      string                `json:"createdAt"`
 	UpdatedAt      string                `json:"updatedAt"`
+	Version        uint                  `json:"version"`
+	CurrentVersion uint                  `json:"currentVersion"`
 	Author         users.ProfileResponse `json:"author"`
 	Tags           []string              `json:"tagList"`
 	Favorite       bool                  `json:"favorited"`
@@ -68,12 +70,14 @@ func (s *ArticleSerializer) Response() ArticleResponse {
 	myUserModel := s.C.MustGet("my_user_model").(users.UserModel)
 	authorSerializer := ArticleUserSerializer{C: s.C, ArticleUserModel: s.Author}
 	response := ArticleResponse{
-		ID:          s.ID,
-		Slug:        s.Slug,
-		Title:       s.Title,
-		Description: s.Description,
-		Body:        s.Body,
-		CreatedAt:   s.CreatedAt.UTC().Format("2006-01-02T15:04:05.999Z"),
+		ID:             s.ID,
+		Slug:           s.Slug,
+		Title:          s.Title,
+		Description:    s.Description,
+		Body:           s.Body,
+		Version:        s.CurrentVersion,
+		CurrentVersion: s.CurrentVersion,
+		CreatedAt:      s.CreatedAt.UTC().Format("2006-01-02T15:04:05.999Z"),
 		//UpdatedAt:      s.UpdatedAt.UTC().Format(time.RFC3339Nano),
 		UpdatedAt:      s.UpdatedAt.UTC().Format("2006-01-02T15:04:05.999Z"),
 		Author:         authorSerializer.Response(),

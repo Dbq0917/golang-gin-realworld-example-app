@@ -25,6 +25,59 @@ This project has been modernized with the following updates:
   - `GET /articles/feed` registered as dedicated authenticated route
   - `DELETE /articles/:slug` and `DELETE /articles/:slug/comments/:id` return empty response body
 
+## Drafts and Version Ledger
+
+Article editing is protected against lost updates and keeps a full audit
+history. The feature has three parts that share one database: a private
+draft area, an append-only version ledger, and a one-time backfill of
+legacy articles.
+
+- **Drafts are author-only and server-side.** A draft is stored in the
+  database (so it survives restarts and is available from another
+  machine), is never exposed by the public article endpoints, and can only
+  be read or written by the article author.
+- **Submits are optimistic-concurrency guarded.** A submit carries the
+  version number the editor opened (`baseVersion`, also accepted as
+  `expectedVersion`/`version`/`currentVersion`, at the top level or inside
+  the `article`/`draft` envelope). If it does not match the article's
+  current ledger version the API returns `409 Conflict` with
+  `currentVersion` and the current article, and the published body is not
+  touched.
+- **A successful submit appends one ledger version and replaces the
+  body atomically** inside a transaction. The unique index on
+  `(article_id, version_number)` plus a CAS update of
+  `current_version` guarantees that two service instances submitting at
+  the same time have exactly one winner.
+- **Every version can be restored.** Restoring a historical version
+  republishes its content as a new ledger entry; old rows are never
+  updated or deleted.
+- **Legacy articles are backfilled** on startup: each article without
+  ledger rows receives a baseline version `1` (`source: "backfill"`)
+  built from its current body, dated at the original creation time. The
+  backfill is idempotent.
+- **The original `PUT /api/articles/:slug` endpoint keeps working** and
+  now also appends a ledger version (`source: "edit"`), so history stays
+  complete for clients that do not send a base version.
+
+Endpoints (all under `/api`):
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/articles/drafts` | List the authenticated author's drafts |
+| `PUT`/`POST` | `/articles/:slug/draft` | Upsert the author's draft (`{"draft":{...},"baseVersion":N}` or the `article` envelope) |
+| `GET` | `/articles/:slug/draft` / `/articles/:slug/draft/preview` | Read the author's draft |
+| `DELETE` | `/articles/:slug/draft` | Discard the draft |
+| `POST` | `/articles/:slug/draft/submit` | Publish the stored draft with its recorded base version |
+| `POST` | `/articles/:slug/versions` (alias `/revisions`, `/version`, `POST/PUT /articles/:slug/submit`) | Guarded submit; body `{"article":{title,description,body,tagList},"baseVersion":N}` |
+| `GET` | `/articles/:slug/versions` (alias `/revisions`, `/history`) | List the ledger, oldest first (`versions`, `versionsCount`, `currentVersion`) |
+| `GET` | `/articles/:slug/versions/:version` (alias `/revisions/:version`, `/history/:version`; `latest` supported) | Fetch one ledger version |
+| `POST` | `/articles/:slug/versions/:version/restore` (aliases `/revisions/:version/restore`, `/versions/:version/republish`, `/rollback/:version`, `/history/:version/restore`) | Republish a historical version as a new ledger entry |
+
+Article responses now include `version` and `currentVersion`; version
+objects include `version`/`versionNumber`, `source` (`create`, `edit`,
+`submit`, `draft`, `restore`, `backfill`), `changeNote`, snapshots and
+the author profile.
+
 ## Test Coverage
 
 The project maintains high test coverage across all core packages:

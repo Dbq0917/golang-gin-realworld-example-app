@@ -342,6 +342,9 @@ func resetDBWithMock() {
 	test_db.AutoMigrate(&FavoriteModel{})
 	test_db.AutoMigrate(&ArticleUserModel{})
 	test_db.AutoMigrate(&CommentModel{})
+	test_db.AutoMigrate(&ArticleVersionModel{})
+	test_db.AutoMigrate(&ArticleDraftModel{})
+	BackfillArticleVersions(test_db)
 	userModelMocker(3)
 }
 
@@ -1600,6 +1603,9 @@ func TestMain(m *testing.M) {
 	test_db.AutoMigrate(&FavoriteModel{})
 	test_db.AutoMigrate(&ArticleUserModel{})
 	test_db.AutoMigrate(&CommentModel{})
+	test_db.AutoMigrate(&ArticleVersionModel{})
+	test_db.AutoMigrate(&ArticleDraftModel{})
+	BackfillArticleVersions(test_db)
 	exitVal := m.Run()
 	common.TestDBFree(test_db)
 	os.Exit(exitVal)

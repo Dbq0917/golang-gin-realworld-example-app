@@ -22,6 +22,8 @@ tmp/*
 
 # Database files
 *.db
+*.db-wal
+*.db-shm
 data/*.db
 gorm.db
 gorm_test.db

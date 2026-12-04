@@ -15,10 +15,15 @@ type ArticleModel struct {
 	Title       string
 	Description string `gorm:"size:2048"`
 	Body        string `gorm:"size:2048"`
-	Author      ArticleUserModel
-	AuthorID    uint
-	Tags        []TagModel     `gorm:"many2many:article_tags;"`
-	Comments    []CommentModel `gorm:"ForeignKey:ArticleID"`
+	// CurrentVersion is the version-ledger pointer: the VersionNumber of the
+	// latest ArticleVersionModel for this article. It starts at 0 for rows
+	// created before versioning existed and is backfilled to 1 together
+	// with the baseline ledger entry.
+	CurrentVersion uint `gorm:"column:current_version;not null;default:0"`
+	Author         ArticleUserModel
+	AuthorID       uint
+	Tags           []TagModel     `gorm:"many2many:article_tags;"`
+	Comments       []CommentModel `gorm:"ForeignKey:ArticleID"`
 }
 
 type ArticleUserModel struct {

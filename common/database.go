@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -45,6 +46,18 @@ func ensureDir(filePath string) error {
 	return nil
 }
 
+// sqliteDSN tunes the SQLite DSN for concurrent writers (including two
+// service instances sharing one database file): busy_timeout makes write
+// lock contention wait instead of failing immediately, and WAL lets readers
+// proceed while a writer commits.
+func sqliteDSN(dbPath string) string {
+	separator := "?"
+	if strings.Contains(dbPath, "?") {
+		separator = "&"
+	}
+	return dbPath + separator + "_busy_timeout=10000&_journal_mode=WAL"
+}
+
 // Opening a database and save the reference to `Database` struct.
 func Init() *gorm.DB {
 	dbPath := GetDBPath()
@@ -54,7 +67,7 @@ func Init() *gorm.DB {
 		fmt.Println("db err: (Init - create dir) ", err)
 	}
 
-	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{
+	db, err := gorm.Open(sqlite.Open(sqliteDSN(dbPath)), &gorm.Config{
 		// Map driver-specific errors (e.g. unique violations) onto gorm's
 		// portable sentinels like gorm.ErrDuplicatedKey.
 		TranslateError: true,
@@ -81,7 +94,7 @@ func TestDBInit() *gorm.DB {
 		fmt.Println("db err: (TestDBInit - create dir) ", err)
 	}
 
-	test_db, err := gorm.Open(sqlite.Open(testDBPath), &gorm.Config{
+	test_db, err := gorm.Open(sqlite.Open(sqliteDSN(testDBPath)), &gorm.Config{
 		Logger:         logger.Default.LogMode(logger.Info),
 		TranslateError: true,
 	})

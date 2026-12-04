@@ -22,6 +22,33 @@ func ArticlesRegister(router *gin.RouterGroup) {
 	router.DELETE("/:slug/favorite", ArticleUnfavorite)
 	router.POST("/:slug/comments", ArticleCommentCreate)
 	router.DELETE("/:slug/comments/:id", ArticleCommentDelete)
+
+	// Private draft area (author only).
+	router.GET("/drafts", ArticleDraftList)
+	router.PUT("/:slug/draft", ArticleDraftSave)
+	router.POST("/:slug/draft", ArticleDraftSave)
+	router.PUT("/:slug/drafts", ArticleDraftSave)
+	router.POST("/:slug/drafts", ArticleDraftSave)
+	router.GET("/:slug/draft", ArticleDraftGet)
+	router.GET("/:slug/draft/preview", ArticleDraftGet)
+	router.GET("/:slug/drafts", ArticleDraftGet)
+	router.DELETE("/:slug/draft", ArticleDraftDelete)
+	router.DELETE("/:slug/drafts", ArticleDraftDelete)
+	router.POST("/:slug/draft/submit", ArticleDraftSubmit)
+	router.POST("/:slug/drafts/submit", ArticleDraftSubmit)
+
+	// Version ledger: guarded submit, history reads and restore.
+	router.POST("/:slug/submit", ArticleVersionSubmit)
+	router.PUT("/:slug/submit", ArticleVersionSubmit)
+	router.POST("/:slug/versions", ArticleVersionSubmit)
+	router.POST("/:slug/revisions", ArticleVersionSubmit)
+	router.POST("/:slug/version", ArticleVersionSubmit)
+	router.PUT("/:slug/version", ArticleVersionSubmit)
+	router.POST("/:slug/versions/:version/restore", ArticleVersionRestore)
+	router.POST("/:slug/revisions/:version/restore", ArticleVersionRestore)
+	router.POST("/:slug/versions/:version/republish", ArticleVersionRestore)
+	router.POST("/:slug/rollback/:version", ArticleVersionRestore)
+	router.POST("/:slug/history/:version/restore", ArticleVersionRestore)
 }
 
 func ArticlesAnonymousRegister(router *gin.RouterGroup) {
@@ -29,6 +56,12 @@ func ArticlesAnonymousRegister(router *gin.RouterGroup) {
 	router.GET("/", ArticleList)
 	router.GET("/:slug", ArticleRetrieve)
 	router.GET("/:slug/comments", ArticleCommentList)
+	router.GET("/:slug/versions", ArticleVersionList)
+	router.GET("/:slug/revisions", ArticleVersionList)
+	router.GET("/:slug/history", ArticleVersionList)
+	router.GET("/:slug/versions/:version", ArticleVersionGet)
+	router.GET("/:slug/revisions/:version", ArticleVersionGet)
+	router.GET("/:slug/history/:version", ArticleVersionGet)
 }
 
 func TagsAnonymousRegister(router *gin.RouterGroup) {
@@ -55,6 +88,15 @@ func ArticleCreate(c *gin.Context) {
 		if attempt < 2 && errors.Is(err, gorm.ErrDuplicatedKey) {
 			continue
 		}
+		c.JSON(http.StatusUnprocessableEntity, common.NewError("database", err))
+		return
+	}
+	// Start the version ledger at v1 for every new article.
+	initialTagNames := make([]string, 0, len(articleModelValidator.articleModel.Tags))
+	for _, tag := range articleModelValidator.articleModel.Tags {
+		initialTagNames = append(initialTagNames, tag.Tag)
+	}
+	if err := RecordInitialVersion(&articleModelValidator.articleModel, initialTagNames); err != nil {
 		c.JSON(http.StatusUnprocessableEntity, common.NewError("database", err))
 		return
 	}
@@ -132,62 +174,66 @@ func ArticleUpdate(c *gin.Context) {
 		c.JSON(http.StatusUnprocessableEntity, errs)
 		return
 	}
-	// Past validation, every Set field holds a valid value.
+	// Past validation, every Set field holds a valid value. Resolve the full
+	// new snapshot over the current row so the ledger stores a complete version.
 	var newTags *[]string
 	if f := articleUpdateValidator.Article.TagList; f.Set {
 		tags := f.Value
 		newTags = &tags
 	}
-	updates := map[string]interface{}{}
+	content := ArticleContent{
+		Title:       articleModel.Title,
+		Description: articleModel.Description,
+		Body:        articleModel.Body,
+		TagList:     nil,
+	}
 	if f := articleUpdateValidator.Article.Title; f.Set {
-		updates["title"] = f.Value
+		content.Title = f.Value
 	}
 	if f := articleUpdateValidator.Article.Description; f.Set {
-		updates["description"] = f.Value
+		content.Description = f.Value
 	}
 	if f := articleUpdateValidator.Article.Body; f.Set {
-		updates["body"] = f.Value
+		content.Body = f.Value
+	}
+	if newTags != nil {
+		content.TagList = *newTags
 	}
 
 	// Changing the title regenerates the slug, as in the original RealWorld backends.
 	finalSlug := slug
 	newSlugBase := ""
-	if title, ok := updates["title"]; ok {
-		if base := makeSlug(title.(string)); base != articleModel.Slug {
+	if f := articleUpdateValidator.Article.Title; f.Set {
+		if base := makeSlug(f.Value); base != articleModel.Slug {
 			newSlugBase = base
 			finalSlug = makeUniqueSlug(base)
-			updates["slug"] = finalSlug
-		}
-	}
-	if len(updates) > 0 {
-		// Same slug race as on create: regenerate and retry on collision.
-		for attempt := 0; ; attempt++ {
-			err := articleModel.Update(updates)
-			if err == nil {
-				break
-			}
-			if attempt < 2 && newSlugBase != "" && errors.Is(err, gorm.ErrDuplicatedKey) {
-				finalSlug = makeUniqueSlug(newSlugBase)
-				updates["slug"] = finalSlug
-				continue
-			}
-			c.JSON(http.StatusUnprocessableEntity, common.NewError("database", err))
-			return
-		}
-	}
-	if newTags != nil {
-		if err := articleModel.ReplaceTags(*newTags); err != nil {
-			c.JSON(http.StatusUnprocessableEntity, common.NewError("database", err))
-			return
 		}
 	}
 
-	articleModel, err = FindOneArticle(&ArticleModel{Slug: finalSlug})
-	if err != nil {
-		c.JSON(http.StatusUnprocessableEntity, common.NewError("database", err))
+	// The legacy PUT stays compatible (no base version required) but now
+	// publishes through the ledger: each successful edit appends a version
+	// and advances the pointer. Same slug-race retry as before.
+	var publishResult *PublishResult
+	for attempt := 0; ; attempt++ {
+		publishResult, err = PublishArticleVersion(PublishInput{
+			ArticleID:   articleModel.ID,
+			Content:     content,
+			Slug:        finalSlug,
+			Source:      VersionSourceEdit,
+			ActorUserID: articleUserModel.ID,
+		})
+		if err == nil {
+			break
+		}
+		if attempt < 2 && newSlugBase != "" && errors.Is(err, gorm.ErrDuplicatedKey) {
+			finalSlug = makeUniqueSlug(newSlugBase)
+			continue
+		}
+		respondPublishError(c, err)
 		return
 	}
-	serializer := ArticleSerializer{c, articleModel}
+
+	serializer := ArticleSerializer{c, publishResult.Article}
 	c.JSON(http.StatusOK, gin.H{"article": serializer.Response()})
 }
 

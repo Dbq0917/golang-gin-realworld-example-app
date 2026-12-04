@@ -14,11 +14,10 @@ import (
 
 func Migrate(db *gorm.DB) {
 	users.AutoMigrate()
-	db.AutoMigrate(&articles.ArticleModel{})
-	db.AutoMigrate(&articles.TagModel{})
-	db.AutoMigrate(&articles.FavoriteModel{})
-	db.AutoMigrate(&articles.ArticleUserModel{})
-	db.AutoMigrate(&articles.CommentModel{})
+	// articles.AutoMigrate creates the article schema, the draft area and
+	// the version ledger, and backfills a baseline version for every article
+	// written before versioning existed.
+	articles.AutoMigrate()
 }
 
 func main() {
