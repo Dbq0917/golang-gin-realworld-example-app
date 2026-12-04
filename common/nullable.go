@@ -3,6 +3,7 @@ package common
 import (
 	"encoding/json"
 	"reflect"
+	"time"
 
 	"github.com/gin-gonic/gin/binding"
 	"github.com/go-playground/validator/v10"
@@ -80,6 +81,14 @@ func nullableValuer(field reflect.Value) interface{} {
 			return nullMarker{}
 		}
 		return n.Value
+	case Nullable[time.Time]:
+		if !n.Set {
+			return (*string)(nil)
+		}
+		if !n.Valid {
+			return nullMarker{}
+		}
+		return n.Value
 	}
 	return nil
 }
@@ -96,7 +105,7 @@ func notNullValidation(fl validator.FieldLevel) bool {
 // `binding:` tags work on Nullable fields everywhere (server and tests alike).
 func init() {
 	if v, ok := binding.Validator.Engine().(*validator.Validate); ok {
-		v.RegisterCustomTypeFunc(nullableValuer, Nullable[string]{}, Nullable[[]string]{})
+		v.RegisterCustomTypeFunc(nullableValuer, Nullable[string]{}, Nullable[[]string]{}, Nullable[time.Time]{})
 		if err := v.RegisterValidation("notnull", notNullValidation); err != nil {
 			panic(err)
 		}

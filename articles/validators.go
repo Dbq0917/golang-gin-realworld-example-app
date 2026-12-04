@@ -1,6 +1,8 @@
 package articles
 
 import (
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/gosimple/slug"
 	"github.com/gothinkster/golang-gin-realworld-example-app/common"
@@ -9,10 +11,11 @@ import (
 
 type ArticleModelValidator struct {
 	Article struct {
-		Title       string   `form:"title" json:"title" binding:"required,min=4"`
-		Description string   `form:"description" json:"description" binding:"required,max=2048"`
-		Body        string   `form:"body" json:"body" binding:"required,max=2048"`
-		Tags        []string `form:"tagList" json:"tagList"`
+		Title       string                     `form:"title" json:"title" binding:"required,min=4"`
+		Description string                     `form:"description" json:"description" binding:"required,max=2048"`
+		Body        string                     `form:"body" json:"body" binding:"required,max=2048"`
+		Tags        []string                   `form:"tagList" json:"tagList"`
+		PublishAt   common.Nullable[time.Time] `form:"publishAt" json:"publishAt" binding:"omitnil,notnull"`
 	} `json:"article"`
 	articleModel ArticleModel `json:"-"`
 }
@@ -40,6 +43,11 @@ func (s *ArticleModelValidator) Bind(c *gin.Context) error {
 	s.articleModel.Body = s.Article.Body
 	s.articleModel.Author = GetArticleUserModel(myUserModel)
 	s.articleModel.setTags(s.Article.Tags)
+	if s.Article.PublishAt.Set && s.Article.PublishAt.Valid {
+		publishAt := s.Article.PublishAt.Value.UTC()
+		s.articleModel.PublishAt = &publishAt
+		s.articleModel.Status = StatusForPublishAt(publishAt, time.Now().UTC())
+	}
 	return nil
 }
 
@@ -50,10 +58,11 @@ func (s *ArticleModelValidator) Bind(c *gin.Context) error {
 // clears all tags).
 type ArticleUpdateValidator struct {
 	Article struct {
-		Title       common.Nullable[string]   `json:"title" binding:"omitnil,required,min=4"`
-		Description common.Nullable[string]   `json:"description" binding:"omitnil,required,max=2048"`
-		Body        common.Nullable[string]   `json:"body" binding:"omitnil,required,max=2048"`
-		TagList     common.Nullable[[]string] `json:"tagList" binding:"omitnil,notnull"`
+		Title       common.Nullable[string]    `json:"title" binding:"omitnil,required,min=4"`
+		Description common.Nullable[string]    `json:"description" binding:"omitnil,required,max=2048"`
+		Body        common.Nullable[string]    `json:"body" binding:"omitnil,required,max=2048"`
+		TagList     common.Nullable[[]string]  `json:"tagList" binding:"omitnil,notnull"`
+		PublishAt   common.Nullable[time.Time] `json:"publishAt" binding:"omitnil,notnull"`
 	} `json:"article"`
 }
 
@@ -80,6 +89,9 @@ func (s *ArticleUpdateValidator) invalidFields() []string {
 	}
 	if s.Article.TagList.IsInvalid() {
 		fields = append(fields, "tagList")
+	}
+	if s.Article.PublishAt.IsInvalid() {
+		fields = append(fields, "publishAt")
 	}
 	return fields
 }

@@ -1,36 +1,42 @@
 package main
 
 import (
+	"context"
 	"log"
+	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/gothinkster/golang-gin-realworld-example-app/articles"
 	"github.com/gothinkster/golang-gin-realworld-example-app/common"
 	"github.com/gothinkster/golang-gin-realworld-example-app/users"
-	"gorm.io/gorm"
 )
 
-func Migrate(db *gorm.DB) {
+func Migrate() {
 	users.AutoMigrate()
-	db.AutoMigrate(&articles.ArticleModel{})
-	db.AutoMigrate(&articles.TagModel{})
-	db.AutoMigrate(&articles.FavoriteModel{})
-	db.AutoMigrate(&articles.ArticleUserModel{})
-	db.AutoMigrate(&articles.CommentModel{})
+	articles.AutoMigrate()
 }
 
 func main() {
 
 	db := common.Init()
-	Migrate(db)
+	Migrate()
 	sqlDB, err := db.DB()
 	if err != nil {
 		log.Println("failed to get sql.DB:", err)
 	} else {
 		defer sqlDB.Close()
 	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	scheduler := articles.NewScheduler()
+	go scheduler.Run(ctx)
 
 	r := gin.Default()
 
@@ -64,7 +70,21 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
-	if err := r.Run(":" + port); err != nil {
-		log.Fatal("failed to start server:", err)
+
+	httpServer := &http.Server{
+		Addr:    ":" + port,
+		Handler: r,
+	}
+	go func() {
+		if serveErr := httpServer.ListenAndServe(); serveErr != nil && serveErr != http.ErrServerClosed {
+			log.Fatal("failed to start server:", serveErr)
+		}
+	}()
+
+	<-ctx.Done()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		log.Println("graceful shutdown failed:", err)
 	}
 }

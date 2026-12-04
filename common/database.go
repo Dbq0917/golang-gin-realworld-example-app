@@ -2,6 +2,7 @@ package common
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -9,6 +10,16 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+// sqliteDSN appends pragmas that make concurrent writers (e.g. several
+// scheduler instances sharing one database file) wait for a lock instead of
+// failing immediately, and enables WAL for concurrent readers.
+func sqliteDSN(dbPath string) string {
+	query := url.Values{}
+	query.Set("_busy_timeout", "5000")
+	query.Set("_journal_mode", "WAL")
+	return dbPath + "?" + query.Encode()
+}
 
 type Database struct {
 	*gorm.DB
@@ -54,7 +65,7 @@ func Init() *gorm.DB {
 		fmt.Println("db err: (Init - create dir) ", err)
 	}
 
-	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{
+	db, err := gorm.Open(sqlite.Open(sqliteDSN(dbPath)), &gorm.Config{
 		// Map driver-specific errors (e.g. unique violations) onto gorm's
 		// portable sentinels like gorm.ErrDuplicatedKey.
 		TranslateError: true,
@@ -81,7 +92,7 @@ func TestDBInit() *gorm.DB {
 		fmt.Println("db err: (TestDBInit - create dir) ", err)
 	}
 
-	test_db, err := gorm.Open(sqlite.Open(testDBPath), &gorm.Config{
+	test_db, err := gorm.Open(sqlite.Open(sqliteDSN(testDBPath)), &gorm.Config{
 		Logger:         logger.Default.LogMode(logger.Info),
 		TranslateError: true,
 	})
@@ -108,8 +119,17 @@ func TestDBFree(test_db *gorm.DB) error {
 		return err
 	}
 	testDBPath := GetTestDBPath()
-	err = os.Remove(testDBPath)
-	return err
+	if err := os.Remove(testDBPath); err != nil {
+		return err
+	}
+	// WAL mode leaves sidecar files next to the main database.
+	if err := os.Remove(testDBPath + "-wal"); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.Remove(testDBPath + "-shm"); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 // Using this function to get a connection, you can create your connection pool here.

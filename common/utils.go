@@ -67,8 +67,9 @@ type CommonError struct {
 
 // Maps Go struct field names to their JSON counterparts for error responses.
 var errorFieldNames = map[string]string{
-	"Tags":    "tagList",
-	"TagList": "tagList",
+	"Tags":      "tagList",
+	"TagList":   "tagList",
+	"PublishAt": "publishAt",
 }
 
 func errorFieldName(field string) string {

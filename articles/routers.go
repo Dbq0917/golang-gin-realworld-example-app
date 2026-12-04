@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gothinkster/golang-gin-realworld-example-app/common"
@@ -98,7 +99,7 @@ func ArticleFeed(c *gin.Context) {
 
 func ArticleRetrieve(c *gin.Context) {
 	slug := c.Param("slug")
-	articleModel, err := FindOneArticle(&ArticleModel{Slug: slug})
+	articleModel, err := FindOnePublishedArticle(&ArticleModel{Slug: slug})
 	if err != nil {
 		c.JSON(http.StatusNotFound, common.NewErrorMessage("article", "not found"))
 		return
@@ -147,6 +148,17 @@ func ArticleUpdate(c *gin.Context) {
 	}
 	if f := articleUpdateValidator.Article.Body; f.Set {
 		updates["body"] = f.Value
+	}
+	// A new publish time rides in the same write as any title/body change so
+	// an edit can never drop the schedule: all columns land in one UPDATE.
+	// Rescheduling re-arms the row (status recomputed, any stale lease
+	// released); a past time publishes immediately.
+	if f := articleUpdateValidator.Article.PublishAt; f.Set && f.Valid {
+		publishAt := f.Value.UTC()
+		updates["publish_at"] = publishAt
+		updates["status"] = StatusForPublishAt(publishAt, time.Now().UTC())
+		updates["lease_owner"] = nil
+		updates["lease_expires_at"] = nil
 	}
 
 	// Changing the title regenerates the slug, as in the original RealWorld backends.
@@ -298,7 +310,7 @@ func ArticleCommentDelete(c *gin.Context) {
 
 func ArticleCommentList(c *gin.Context) {
 	slug := c.Param("slug")
-	articleModel, err := FindOneArticle(&ArticleModel{Slug: slug})
+	articleModel, err := FindOnePublishedArticle(&ArticleModel{Slug: slug})
 	if err != nil {
 		c.JSON(http.StatusNotFound, common.NewErrorMessage("article", "not found"))
 		return

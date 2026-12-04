@@ -337,11 +337,7 @@ func resetDBWithMock() {
 	common.TestDBFree(test_db)
 	test_db = common.TestDBInit()
 	users.AutoMigrate()
-	test_db.AutoMigrate(&ArticleModel{})
-	test_db.AutoMigrate(&TagModel{})
-	test_db.AutoMigrate(&FavoriteModel{})
-	test_db.AutoMigrate(&ArticleUserModel{})
-	test_db.AutoMigrate(&CommentModel{})
+	AutoMigrate()
 	userModelMocker(3)
 }
 
@@ -1595,11 +1591,7 @@ func TestCommentDeleteAuthorizationForbidden(t *testing.T) {
 func TestMain(m *testing.M) {
 	test_db = common.TestDBInit()
 	users.AutoMigrate()
-	test_db.AutoMigrate(&ArticleModel{})
-	test_db.AutoMigrate(&TagModel{})
-	test_db.AutoMigrate(&FavoriteModel{})
-	test_db.AutoMigrate(&ArticleUserModel{})
-	test_db.AutoMigrate(&CommentModel{})
+	AutoMigrate()
 	exitVal := m.Run()
 	common.TestDBFree(test_db)
 	os.Exit(exitVal)

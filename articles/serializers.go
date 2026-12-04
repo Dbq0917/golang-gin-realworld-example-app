@@ -2,10 +2,22 @@ package articles
 
 import (
 	"sort"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gothinkster/golang-gin-realworld-example-app/users"
 )
+
+func formatTime(t time.Time) string {
+	return t.UTC().Format("2006-01-02T15:04:05.999Z")
+}
+
+func formatOptionalTime(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return formatTime(*t)
+}
 
 type TagSerializer struct {
 	C *gin.Context
@@ -53,6 +65,8 @@ type ArticleResponse struct {
 	Body           string                `json:"body"`
 	CreatedAt      string                `json:"createdAt"`
 	UpdatedAt      string                `json:"updatedAt"`
+	Status         string                `json:"status"`
+	PublishAt      string                `json:"publishAt"`
 	Author         users.ProfileResponse `json:"author"`
 	Tags           []string              `json:"tagList"`
 	Favorite       bool                  `json:"favorited"`
@@ -68,14 +82,15 @@ func (s *ArticleSerializer) Response() ArticleResponse {
 	myUserModel := s.C.MustGet("my_user_model").(users.UserModel)
 	authorSerializer := ArticleUserSerializer{C: s.C, ArticleUserModel: s.Author}
 	response := ArticleResponse{
-		ID:          s.ID,
-		Slug:        s.Slug,
-		Title:       s.Title,
-		Description: s.Description,
-		Body:        s.Body,
-		CreatedAt:   s.CreatedAt.UTC().Format("2006-01-02T15:04:05.999Z"),
-		//UpdatedAt:      s.UpdatedAt.UTC().Format(time.RFC3339Nano),
-		UpdatedAt:      s.UpdatedAt.UTC().Format("2006-01-02T15:04:05.999Z"),
+		ID:             s.ID,
+		Slug:           s.Slug,
+		Title:          s.Title,
+		Description:    s.Description,
+		Body:           s.Body,
+		CreatedAt:      formatTime(s.CreatedAt),
+		UpdatedAt:      formatTime(s.UpdatedAt),
+		Status:         s.Status,
+		PublishAt:      formatOptionalTime(s.PublishAt),
 		Author:         authorSerializer.Response(),
 		Favorite:       s.isFavoriteBy(GetArticleUserModel(myUserModel)),
 		FavoritesCount: s.favoritesCount(),
@@ -98,6 +113,8 @@ type ArticleListResponse struct {
 	Description    string                `json:"description"`
 	CreatedAt      string                `json:"createdAt"`
 	UpdatedAt      string                `json:"updatedAt"`
+	Status         string                `json:"status"`
+	PublishAt      string                `json:"publishAt"`
 	Author         users.ProfileResponse `json:"author"`
 	Tags           []string              `json:"tagList"`
 	Favorite       bool                  `json:"favorited"`
@@ -112,8 +129,10 @@ func (s *ArticleSerializer) ResponseWithPreloaded(favorited bool, favoritesCount
 		Slug:           s.Slug,
 		Title:          s.Title,
 		Description:    s.Description,
-		CreatedAt:      s.CreatedAt.UTC().Format("2006-01-02T15:04:05.999Z"),
-		UpdatedAt:      s.UpdatedAt.UTC().Format("2006-01-02T15:04:05.999Z"),
+		CreatedAt:      formatTime(s.CreatedAt),
+		UpdatedAt:      formatTime(s.UpdatedAt),
+		Status:         s.Status,
+		PublishAt:      formatOptionalTime(s.PublishAt),
 		Author:         authorSerializer.Response(),
 		Favorite:       favorited,
 		FavoritesCount: favoritesCount,

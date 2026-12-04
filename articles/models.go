@@ -3,22 +3,64 @@ package articles
 import (
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/gothinkster/golang-gin-realworld-example-app/common"
 	"github.com/gothinkster/golang-gin-realworld-example-app/users"
 	"gorm.io/gorm"
 )
 
+// Article lifecycle statuses. A scheduled row flips to published only through
+// the lease-guarded scheduler, never as a side effect of a plain read.
+const (
+	StatusPublished = "published"
+	StatusScheduled = "scheduled"
+)
+
 type ArticleModel struct {
 	gorm.Model
-	Slug        string `gorm:"uniqueIndex"`
-	Title       string
-	Description string `gorm:"size:2048"`
-	Body        string `gorm:"size:2048"`
-	Author      ArticleUserModel
-	AuthorID    uint
-	Tags        []TagModel     `gorm:"many2many:article_tags;"`
-	Comments    []CommentModel `gorm:"ForeignKey:ArticleID"`
+	Slug           string `gorm:"uniqueIndex"`
+	Title          string
+	Description    string     `gorm:"size:2048"`
+	Body           string     `gorm:"size:2048"`
+	Status         string     `gorm:"size:16;index"`
+	PublishAt      *time.Time `gorm:"index"`
+	LeaseOwner     *string    `gorm:"size:64;index"`
+	LeaseExpiresAt *time.Time
+	Author         ArticleUserModel
+	AuthorID       uint
+	Tags           []TagModel     `gorm:"many2many:article_tags;"`
+	Comments       []CommentModel `gorm:"ForeignKey:ArticleID"`
+}
+
+// BeforeCreate guarantees every row carries a publish time and a status
+// derived from it, including rows saved through helpers that never set them.
+func (article *ArticleModel) BeforeCreate(_ *gorm.DB) error {
+	now := time.Now().UTC()
+	if article.PublishAt == nil {
+		article.PublishAt = &now
+	}
+	if article.Status == "" {
+		article.Status = StatusForPublishAt(*article.PublishAt, now)
+	}
+	return nil
+}
+
+// StatusForPublishAt resolves the lifecycle status for a publish time: a time
+// in the past (or now) is published, a future time stays scheduled.
+func StatusForPublishAt(publishAt, now time.Time) string {
+	if publishAt.After(now) {
+		return StatusScheduled
+	}
+	return StatusPublished
+}
+
+// publishedScope restricts a query to articles that are publicly readable:
+// published rows whose publish time has already arrived.
+func publishedScope(db *gorm.DB) *gorm.DB {
+	now := time.Now().UTC()
+	return db.Where("article_models.status = ? AND article_models.publish_at IS NOT NULL AND article_models.publish_at <= ?",
+		StatusPublished, now)
 }
 
 type ArticleUserModel struct {
@@ -155,6 +197,15 @@ func FindOneArticle(condition interface{}) (ArticleModel, error) {
 	return model, err
 }
 
+// FindOnePublishedArticle is the public counterpart of FindOneArticle: it
+// only resolves articles that are currently visible to readers.
+func FindOnePublishedArticle(condition interface{}) (ArticleModel, error) {
+	db := common.GetDB()
+	var model ArticleModel
+	err := db.Scopes(publishedScope).Preload("Author.UserModel").Preload("Tags").Where(condition).First(&model).Error
+	return model, err
+}
+
 func FindOneComment(condition *CommentModel) (CommentModel, error) {
 	db := common.GetDB()
 	var model CommentModel
@@ -193,7 +244,7 @@ func FindManyArticle(tag, author, limit, offset, favorited string) ([]ArticleMod
 	// total count and once for the paginated fetch. The bool is false when the
 	// filter target (tag or user) does not exist, meaning an empty result.
 	buildQuery := func() (*gorm.DB, bool) {
-		query := db.Model(&ArticleModel{})
+		query := db.Model(&ArticleModel{}).Scopes(publishedScope)
 		if tag != "" {
 			var tagModel TagModel
 			if err := db.Where(TagModel{Tag: tag}).First(&tagModel).Error; err != nil {
@@ -283,9 +334,9 @@ func (self *ArticleUserModel) GetArticleFeed(limit, offset string) ([]ArticleMod
 
 		if len(authorIDs) > 0 {
 			var count64 int64
-			tx.Model(&ArticleModel{}).Where("author_id IN ?", authorIDs).Count(&count64)
+			tx.Model(&ArticleModel{}).Scopes(publishedScope).Where("author_id IN ?", authorIDs).Count(&count64)
 			count = int(count64)
-			tx.Preload("Author.UserModel").Preload("Tags").Where("author_id IN ?", authorIDs).Order("created_at desc").Offset(offset_int).Limit(limit_int).Find(&models)
+			tx.Scopes(publishedScope).Preload("Author.UserModel").Preload("Tags").Where("author_id IN ?", authorIDs).Order("created_at desc").Offset(offset_int).Limit(limit_int).Find(&models)
 		}
 	}
 
